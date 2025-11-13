@@ -1,6 +1,6 @@
 # Quick Start Guide
 
-## 🚀 Get Started in 3 Steps
+##  Get Started in 3 Steps
 
 ### Step 1: Install Dependencies
 ```bash
@@ -21,6 +21,14 @@ PORT=3001
 ### Step 3: Run the Application
 ```bash
 npm run dev:all
+```
+and to start server in frontend use
+```bash
+npm run dev
+```
+and to start vite project
+```bash
+npm run dev:server
 ```
 
 This will start both the backend (port 3001) and frontend (port 5173) servers.

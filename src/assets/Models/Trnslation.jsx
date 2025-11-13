@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Volume2, Copy, Check, Search, Globe, Mic, Square, RotateCcw, ChevronDown } from 'lucide-react';
+import { Volume2, Copy, Check, Search, Globe, Mic, Square, RotateCcw, ChevronDown, Upload, FileText } from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
 
 const KannadaTranslator = () => {
   const [inputText, setInputText] = useState('');
@@ -19,9 +20,18 @@ const KannadaTranslator = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showVoiceSelector, setShowVoiceSelector] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState(null);
+  const [isExtracting, setIsExtracting] = useState(false);
+  const fileInputRef = useRef(null);
 
   const recognitionRef = useRef(null);
   const synthRef = useRef(window.speechSynthesis);
+
+  // Configure PDF.js worker
+  useEffect(() => {
+    // Use CDN for PDF.js worker (most reliable approach)
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+  }, []);
 
   const languages = [
     { code: 'auto', name: 'Auto-detect', flag: '🌐' },
@@ -132,22 +142,105 @@ const KannadaTranslator = () => {
     return 'en';
   };
 
-  const handleTranslate = async () => {
-    if (!inputText.trim()) return;
+  const extractTextFromPDF = async (file) => {
+    try {
+      setIsExtracting(true);
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = '';
+
+      // Extract text from all pages
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items.map(item => item.str).join(' ');
+        fullText += pageText + '\n';
+      }
+
+      return fullText.trim();
+    } catch (error) {
+      console.error('Error extracting PDF text:', error);
+      throw new Error('Failed to extract text from PDF. Please ensure the file is a valid PDF.');
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
+  const handleFileUpload = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    // Check if file is PDF
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      alert('Please upload a PDF file.');
+      return;
+    }
+
+    setUploadedFile(file);
+
+    try {
+      // Extract text from PDF
+      const extractedText = await extractTextFromPDF(file);
+      
+      if (!extractedText || extractedText.trim().length === 0) {
+        alert('No text found in the PDF. The PDF might be image-based or empty.');
+        return;
+      }
+
+      // Auto-detect language
+      const detectedLanguage = await detectLanguage(extractedText);
+      
+      // Set source language to detected language
+      setSourceLang(detectedLanguage);
+      setDetectedLang(detectedLanguage);
+      
+      // Auto-set target language to opposite (English -> Kannada, Kannada -> English)
+      if (detectedLanguage === 'en') {
+        setTargetLang('kn');
+      } else if (detectedLanguage === 'kn') {
+        setTargetLang('en');
+      } else {
+        // If neither English nor Kannada, default to Kannada as target
+        setTargetLang('kn');
+      }
+
+      // Set extracted text as input
+      setInputText(extractedText);
+      
+      // Automatically translate after a short delay to ensure state is updated
+      setTimeout(async () => {
+        // Trigger automatic translation
+        if (extractedText.trim()) {
+          await handleTranslateWithText(extractedText, detectedLanguage);
+        }
+      }, 300);
+    } catch (error) {
+      console.error('Error processing PDF:', error);
+      alert(error.message || 'Failed to process PDF. Please try again.');
+      setUploadedFile(null);
+    }
+  };
+
+  const handleTranslateWithText = async (textToTranslate, detectedLanguageOverride = null) => {
+    if (!textToTranslate || !textToTranslate.trim()) return;
     setIsTranslating(true);
 
     try {
-      let detectedLanguage = sourceLang;
-      if (sourceLang === 'auto') {
-        detectedLanguage = await detectLanguage(inputText);
-        setDetectedLang(detectedLanguage);
+      let detectedLanguage = detectedLanguageOverride || sourceLang;
+      if (detectedLanguage === 'auto' || !detectedLanguageOverride) {
+        if (sourceLang === 'auto' && !detectedLanguageOverride) {
+          detectedLanguage = await detectLanguage(textToTranslate);
+          setDetectedLang(detectedLanguage);
+        } else if (detectedLanguageOverride) {
+          detectedLanguage = detectedLanguageOverride;
+        }
       }
 
       const modePrompts = {
-        simple: inputText,
-        context: `Translate with cultural context and nuances: ${inputText}`,
-        technical: `Translate with technical accuracy: ${inputText}`,
-        formal: `Translate in formal professional tone: ${inputText}`,
+        simple: textToTranslate,
+        context: `Translate with cultural context and nuances: ${textToTranslate}`,
+        technical: `Translate with technical accuracy: ${textToTranslate}`,
+        formal: `Translate in formal professional tone: ${textToTranslate}`,
       };
 
       const enhancedPrompt = modePrompts[translationMode];
@@ -164,7 +257,7 @@ const KannadaTranslator = () => {
         },
         body: JSON.stringify({
           text: enhancedPrompt, // Enhanced prompt for Anthropic
-          originalText: inputText, // Original text for free translation service
+          originalText: textToTranslate, // Original text for free translation service
           targetLang: targetLangName,
           mode: translationMode,
           sourceLang: detectedLanguage || sourceLang,
@@ -204,6 +297,11 @@ const KannadaTranslator = () => {
     } finally {
       setIsTranslating(false);
     }
+  };
+
+  const handleTranslate = async () => {
+    if (!inputText.trim()) return;
+    await handleTranslateWithText(inputText);
   };
 
   const handleCopy = () => {
@@ -455,6 +553,29 @@ const KannadaTranslator = () => {
                 {sourceLang === 'auto' && detectedLang ? `Detected: ${languages.find(l => l.code === detectedLang)?.name}` : 'Source Text'}
               </h2>
               <div className="flex gap-2">
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileUpload}
+                  accept=".pdf,application/pdf"
+                  className="hidden"
+                  id="pdf-upload"
+                />
+                <label
+                  htmlFor="pdf-upload"
+                  className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                    isExtracting
+                      ? 'bg-orange-100 text-orange-600'
+                      : 'bg-blue-100 text-blue-600 hover:bg-blue-200'
+                  }`}
+                  title="Upload PDF document"
+                >
+                  {isExtracting ? (
+                    <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-orange-600"></div>
+                  ) : (
+                    <Upload className="w-5 h-5" />
+                  )}
+                </label>
                 <button
                   onClick={handleRecord}
                   className={`p-2 rounded-lg transition-colors ${
@@ -468,6 +589,23 @@ const KannadaTranslator = () => {
                 </button>
               </div>
             </div>
+            {uploadedFile && (
+              <div className="mb-3 flex items-center gap-2 text-sm text-blue-600 bg-blue-50 p-2 rounded-lg">
+                <FileText className="w-4 h-4" />
+                <span className="flex-1 truncate">{uploadedFile.name}</span>
+                <button
+                  onClick={() => {
+                    setUploadedFile(null);
+                    setInputText('');
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="text-red-600 hover:text-red-800"
+                  title="Remove file"
+                >
+                  ×
+                </button>
+              </div>
+            )}
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
