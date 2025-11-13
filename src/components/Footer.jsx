@@ -122,7 +122,7 @@ const Footer = () => {
         {/* Copyright */}
         <div className="border-t border-white/10 mt-8 pt-8 text-center text-gray-400 text-sm">
           <p>&copy; {new Date().getFullYear()} ಕನ್ನಡಶಾಲೆ. All rights reserved.</p>
-          <div className="text-gray-500 text-center text-[8px] w-2 h-2">
+          <div className="text-grey-500  text-[3px] w-0.8 h-0.8">
   <b>ShamND</b>
 </div>
 
